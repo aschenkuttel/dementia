@@ -33,12 +33,8 @@ SOUNDS.SIGH = {
     { id = 539682,  name = "Draenei Female" },
     { id = 641340,  name = "Pandaren Male" },
     { id = 644726,  name = "Pandaren Female" },
-    { id = 6021066, name = "Earthen Male" },
-    { id = 6021051, name = "Earthen Female" },
     { id = 4738599, name = "Dracthyr Male" },
     { id = 4739527, name = "Dracthyr Female" },
-    { id = 4737559, name = "Dracthyr Male (Visage)" },
-    { id = 4741005, name = "Dracthyr Female (Visage)" },
     { id = 1304917, name = "Night Elf Male (Demon Hunter)" },
     { id = 1316213, name = "Night Elf Female (Demon Hunter)" },
 }

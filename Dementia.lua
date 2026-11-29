@@ -6,6 +6,7 @@ local FIND_MINING_SPELL_ID = 2580
 local FIND_HERBS_SPELL_ID = 2383
 local RESTING_SPELL_ID = 1331671
 local WELL_RESTED_SPELL_ID = 429959
+local WELL_FED_REFERENCE_SPELL_ID = 19705
 local FED_SPELL_ID = 1249519
 local EATING_SPELL_ID = 435
 local FOOD_NAME = C_Spell.GetSpellName(EATING_SPELL_ID)
@@ -72,11 +73,12 @@ local buffFoodReminder = {
     pendingTicks = 0,
     lastAt = 0,
     isNeeded = function()
-        local fedAura = C_UnitAuras.GetPlayerAuraBySpellID(FED_SPELL_ID)
+        local wellFedName = (C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(WELL_FED_REFERENCE_SPELL_ID)) or GetSpellInfo(WELL_FED_REFERENCE_SPELL_ID)
+        local wellFedAura = C_UnitAuras.GetAuraDataBySpellName("player", wellFedName, "HELPFUL")
         local eatingAura = C_UnitAuras.GetAuraDataBySpellName("player", FOOD_NAME, "HELPFUL")
 
         return DementiaDB.enableBuffFoodReminder       -- setting on
-                and not fedAura                                     -- buff missing
+                and not wellFedAura                                 -- buff missing
                 and not eatingAura                                  -- bro is eating
                 and not IsResting()                                 -- not in a city or inn
     end,
@@ -106,7 +108,7 @@ local function MapScale(frame)
 
     if d.Type == "available" then return 1 end
 
-    if d.Type == "complete" then return 2 end -- all turn-ins
+    if d.Type == "complete" then return 1.75 end -- all turn-ins
 end
 
 local function MapColor(frame)
