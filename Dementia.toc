@@ -6,6 +6,8 @@
 ## Version: @project-version@
 ## OptionalDeps: Questie
 
+Game.lua
 Sounds.lua
 Colors.lua
+Options.lua
 Dementia.lua

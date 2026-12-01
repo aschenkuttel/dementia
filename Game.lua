@@ -1,0 +1,18 @@
+-- game constants
+
+local _, ns = ...
+
+local GAME = {}
+ns.GAME = GAME
+
+GAME.SPELL_IDS = {
+    FIND_MINING = 2580,
+    FIND_HERBS = 2383,
+    RESTING = 1331671,
+    WELL_RESTED = 429959,
+    WELL_FED_REFERENCE = 19705,
+    EATING_REFERENCE = 435,
+    MAGICAL_AWARENESS = 1297774
+}
+
+GAME.WELL_RESTED_MAX_STACKS = 3

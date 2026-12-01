@@ -1,25 +1,7 @@
 local ADDON_NAME, ns = ...
 local SOUNDS = ns.SOUNDS
 local COLORS = ns.COLORS
-
-local FIND_MINING_SPELL_ID = 2580
-local FIND_HERBS_SPELL_ID = 2383
-local RESTING_SPELL_ID = 1331671
-local WELL_RESTED_SPELL_ID = 429959
-local WELL_FED_REFERENCE_SPELL_ID = 19705
-local FED_SPELL_ID = 1249519
-local EATING_SPELL_ID = 435
-local FOOD_NAME = C_Spell.GetSpellName(EATING_SPELL_ID)
-
-local BASE_LOOP_INTERVAL = 2
-local DEBOUNCE_TICKS = 2
-local GRACE_PERIOD = 20
-local DEFAULT_REMINDER_INTERVAL = 120
-local WELL_RESTED_MAX_STACKS = 3
-local WELL_RESTED_EXPIRY_WARNING_SECONDS = 600
-
-local busyUntil = 0
-local lastBlockedAt = 0
+local GAME = ns.GAME
 
 local function isRestricted()
     for _, restrictionType in pairs(Enum.AddOnRestrictionType) do
@@ -29,6 +11,8 @@ local function isRestricted()
     end
     return false
 end
+
+local busyUntil = 0
 
 local function PlayCue(sound, msg, length)
     local now = GetTime()
@@ -47,12 +31,12 @@ local sleepingBagReminder = {
     pendingTicks = 0,
     lastAt = 0,
     isNeeded = function()
-        local wellRestedAura = C_UnitAuras.GetPlayerAuraBySpellID(WELL_RESTED_SPELL_ID)
-        local hasMaxStacks = wellRestedAura and wellRestedAura.applications >= WELL_RESTED_MAX_STACKS
+        local wellRestedAura = C_UnitAuras.GetPlayerAuraBySpellID(GAME.SPELL_IDS.WELL_RESTED)
+        local hasMaxStacks = wellRestedAura and wellRestedAura.applications >= GAME.WELL_RESTED_MAX_STACKS
         local isExpiringSoon = wellRestedAura
                 and wellRestedAura.expirationTime > 0
-                and (wellRestedAura.expirationTime - GetTime()) < WELL_RESTED_EXPIRY_WARNING_SECONDS
-        local sleepingAura = C_UnitAuras.GetPlayerAuraBySpellID(RESTING_SPELL_ID)
+                and (wellRestedAura.expirationTime - GetTime()) < (DementiaDB.sleepingBagWarnBeforeExpiry * 60)
+        local sleepingAura = C_UnitAuras.GetPlayerAuraBySpellID(GAME.SPELL_IDS.RESTING)
 
         local needsBuff = not hasMaxStacks or isExpiringSoon -- missing, under 3 stacks, or running out
 
@@ -69,15 +53,17 @@ local sleepingBagReminder = {
     end,
 }
 
+local WELL_FED_NAME = C_Spell.GetSpellName(GAME.SPELL_IDS.WELL_FED_REFERENCE)
+local EATING_NAME = C_Spell.GetSpellName(GAME.SPELL_IDS.EATING_REFERENCE)
+
 local buffFoodReminder = {
     pendingTicks = 0,
     lastAt = 0,
     isNeeded = function()
-        local wellFedName = (C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(WELL_FED_REFERENCE_SPELL_ID)) or GetSpellInfo(WELL_FED_REFERENCE_SPELL_ID)
-        local wellFedAura = C_UnitAuras.GetAuraDataBySpellName("player", wellFedName, "HELPFUL")
-        local eatingAura = C_UnitAuras.GetAuraDataBySpellName("player", FOOD_NAME, "HELPFUL")
+        local wellFedAura = C_UnitAuras.GetAuraDataBySpellName("player", WELL_FED_NAME, "HELPFUL")
+        local eatingAura = C_UnitAuras.GetAuraDataBySpellName("player", EATING_NAME, "HELPFUL")
 
-        return DementiaDB.enableBuffFoodReminder       -- setting on
+        return DementiaDB.enableBuffFoodReminder                    -- setting on
                 and not wellFedAura                                 -- buff missing
                 and not eatingAura                                  -- bro is eating
                 and not IsResting()                                 -- not in a city or inn
@@ -88,7 +74,23 @@ local buffFoodReminder = {
     end
 }
 
-local REMINDERS = { sleepingBagReminder, buffFoodReminder }
+local magicalAwarenessReminder = {
+    pendingTicks = 0,
+    lastAt = 0,
+    isNeeded = function()
+        local magicalAwarenessAura = C_UnitAuras.GetPlayerAuraBySpellID(GAME.SPELL_IDS.MAGICAL_AWARENESS)
+
+        return DementiaDB.enableMagicalAwarenessReminder -- setting on
+                and not magicalAwarenessAura             -- buff missing
+                and not IsResting()                      -- not in a city or inn
+    end,
+    play = function()
+        local fileID = SOUNDS.Resolve(SOUNDS.SIGH, DementiaDB.buffFoodSound)
+        return PlayCue(fileID, "you're missing Magical Awareness...", 3)
+    end
+}
+
+local REMINDERS = { sleepingBagReminder, buffFoodReminder, magicalAwarenessReminder }
 
 local function restoreGatheringTracking()
     local numTrackingTypes = C_Minimap.GetNumTrackingTypes()
@@ -96,7 +98,7 @@ local function restoreGatheringTracking()
     for i = 1, numTrackingTypes do
         local info = C_Minimap.GetTrackingInfo(i)
 
-        if (info.spellID == FIND_MINING_SPELL_ID or info.spellID == FIND_HERBS_SPELL_ID) and not info.active then
+        if (info.spellID == GAME.SPELL_IDS.FIND_MINING or info.spellID == GAME.SPELL_IDS.FIND_HERBS) and not info.active then
             C_Minimap.SetTracking(i, true)
         end
     end
@@ -157,174 +159,10 @@ settings:SetScript("OnEvent", function(_, _, addonName)
         return
     end
 
-    DementiaDB = DementiaDB or {}
-    if DementiaDB.enableGatheringTracking == nil then
-        DementiaDB.enableGatheringTracking = false
-    end
-
-    if DementiaDB.reminderInterval == nil then
-        DementiaDB.reminderInterval = DEFAULT_REMINDER_INTERVAL
-    end
-
-    if DementiaDB.sleepingBagSound == nil then
-        DementiaDB.sleepingBagSound = SOUNDS.RANDOM_ID
-    end
-
-    if DementiaDB.buffFoodSound == nil then
-        DementiaDB.buffFoodSound = SOUNDS.RANDOM_ID
-    end
-
-    if DementiaDB.highlightQuestieTurnInIcons == nil then
-        DementiaDB.highlightQuestieTurnInIcons = false
-    end
-
-    if DementiaDB.highlightQuestieTurnInColor == nil then
-        DementiaDB.highlightQuestieTurnInColor = COLORS.MAP_COLORS[1].hex
-    end
-
-    local category, layout = Settings.RegisterVerticalLayoutCategory(ADDON_NAME)
-
-    do
-        layout:AddInitializer(CreateSettingsListSectionHeaderInitializer("Gathering"))
-
-        local name = "Restore Gathering Tracking"
-        local variable = "DementiaEnableGatheringTracking"
-        local variableKey = "enableGatheringTracking"
-        local variableTbl = DementiaDB
-        local defaultValue = false
-
-        local setting = Settings.RegisterAddOnSetting(category, variable, variableKey, variableTbl, type(defaultValue), name, defaultValue)
-
-        setting:SetValueChangedCallback(function(_, value)
-            if value then
-                restoreGatheringTracking()
-            end
-        end)
-
-        local tooltip = "Enables Tracking of Minerals or Herbs after the Character is revived"
-        Settings.CreateCheckbox(category, setting, tooltip)
-    end
-
-    do
-        layout:AddInitializer(CreateSettingsListSectionHeaderInitializer("Reminders"))
-        local name = "Reminder Interval"
-        local variable = "DementiaReminderInterval"
-        local variableKey = "reminderInterval"
-        local variableTbl = DementiaDB
-        local defaultValue = DEFAULT_REMINDER_INTERVAL
-        local minValue = 30
-        local maxValue = 600
-        local step = 10
-
-        local setting = Settings.RegisterAddOnSetting(category, variable, variableKey, variableTbl, type(defaultValue), name, defaultValue)
-
-        local tooltip = "The duration in seconds between the reminders"
-        local options = Settings.CreateSliderOptions(minValue, maxValue, step)
-        options:SetLabelFormatter(MinimalSliderWithSteppersMixin.Label.Right);
-        Settings.CreateSlider(category, setting, options, tooltip)
-    end
-
-    do
-        local name = "Sleeping Bag Reminder"
-        local variable = "DementiaEnableSleepingBagReminder"
-        local variableKey = "enableSleepingBagReminder"
-        local variableTbl = DementiaDB
-        local defaultValue = false
-
-        local setting = Settings.RegisterAddOnSetting(category, variable, variableKey, variableTbl, type(defaultValue), name, defaultValue)
-
-        local tooltip = "Plays a reminding sound when the character is missing the buff"
-        local init = Settings.CreateCheckbox(category, setting, tooltip)
-
-        local soundSetting = Settings.RegisterAddOnSetting(category, "DementiaSleepingBagSound",
-                "sleepingBagSound", DementiaDB, "number", "Sleeping Bag Sound", SOUNDS.RANDOM_ID)
-        local soundInit = Settings.CreateDropdown(category, soundSetting, function()
-            return SOUNDS.GetOptions(SOUNDS.YAWN)
-        end, "The yawn that plays when you're missing Well Rested. Random picks a different one each time.")
-
-        soundSetting:SetValueChangedCallback(function(_, value)
-            local fileID = SOUNDS.Resolve(SOUNDS.YAWN, value)
-            PlaySoundFile(fileID, "Master")
-        end)
-
-        soundInit:SetParentInitializer(init, function()
-            return setting:GetValue()
-        end)
-    end
-
-    do
-        local name = "Buff Food Reminder"
-        local variable = "DementiaEnableBuffFoodReminder"
-        local variableKey = "enableBuffFoodReminder"
-        local variableTbl = DementiaDB
-        local defaultValue = false
-
-        local setting = Settings.RegisterAddOnSetting(category, variable, variableKey, variableTbl, type(defaultValue), name, defaultValue)
-
-        local tooltip = "Plays a reminding sound when the character is missing the buff"
-        local init = Settings.CreateCheckbox(category, setting, tooltip)
-
-        local soundSetting = Settings.RegisterAddOnSetting(category, "DementiaBuffFoodSound",
-                "buffFoodSound", DementiaDB, "number", "Buff Food Sound", SOUNDS.RANDOM_ID)
-        local soundInit = Settings.CreateDropdown(category, soundSetting, function()
-            return SOUNDS.GetOptions(SOUNDS.SIGH)
-        end, "The sigh that plays when you're missing Well Fed. Random picks a different one each time.")
-
-        soundSetting:SetValueChangedCallback(function(_, value)
-            local fileID = SOUNDS.Resolve(SOUNDS.SIGH, value)
-            PlaySoundFile(fileID, "Master")
-        end)
-
-        soundInit:SetParentInitializer(init, function()
-            return setting:GetValue()
-        end)
-    end
-
-    do
-        local QuestieQuest = QuestieLoader and QuestieLoader:ImportModule("QuestieQuest")
-
-        local categoryName = QuestieQuest and "Questie" or "Questie (not loaded)"
-        layout:AddInitializer(CreateSettingsListSectionHeaderInitializer(categoryName))
-
-        local name = "Highlight Turn-in Icons"
-        local variable = "DementiaHighlightQuestieTurnInIcons"
-        local variableKey = "highlightQuestieTurnInIcons"
-        local variableTbl = DementiaDB
-        local defaultValue = false
-
-        local setting = Settings.RegisterAddOnSetting(category, variable, variableKey, variableTbl, type(defaultValue), name, defaultValue)
-
-        setting:SetValueChangedCallback(function()
-            if QuestieQuest then QuestieQuest:SmoothReset() end
-        end)
-
-        local tooltip = "Makes Questie's turn-in icons on the world map larger and green, so finished quests stand out. Requires Questie."
-        local init = Settings.CreateCheckbox(category, setting, tooltip)
-
-        local colorSetting = Settings.RegisterAddOnSetting(category, "DementiaHighlightQuestieTurnInIconColor",
-                "highlightQuestieTurnInColor", DementiaDB, type(COLORS.MAP_COLORS[1].hex), "Icon Color", COLORS.MAP_COLORS[1].hex)
-        local colorInit = Settings.CreateDropdown(category, colorSetting, function()
-            return COLORS.GetOptions(COLORS.MAP_COLORS)
-        end, "The color of the turn-in icons.")
-
-        init:AddModifyPredicate(function()
-            return QuestieQuest ~= nil
-        end)
-
-        colorSetting:SetValueChangedCallback(function()
-            if QuestieQuest then QuestieQuest:SmoothReset() end
-        end)
-
-        colorInit:SetParentInitializer(init, function()
-            if not QuestieQuest then return false end
-            return setting:GetValue()
-        end)
-    end
-
-    Settings.RegisterAddOnCategory(category)
+    ns.initDB()
+    ns.initOptions()
 
     -- features
-
     do
         local frame = CreateFrame("Frame")
 
@@ -341,7 +179,10 @@ settings:SetScript("OnEvent", function(_, _, addonName)
         end)
     end
 
-    lastBlockedAt = GetTime() -- grace period after start as well
+    local BASE_LOOP_INTERVAL = 2
+    local DEBOUNCE_TICKS = 2
+    local GRACE_PERIOD = 20
+    local lastBlockedAt = GetTime() -- grace period after start as well
 
     C_Timer.NewTicker(BASE_LOOP_INTERVAL, function()
         if isRestricted() or InCombatLockdown() or UnitIsDeadOrGhost("player") then
@@ -394,4 +235,53 @@ settings:SetScript("OnEvent", function(_, _, addonName)
             return f
         end
     end
+
+    -- TEMP: dropdown test, delete later
+    SLASH_DEMENTIATEST1 = "/dtest"
+    local testDropdown
+
+    SlashCmdList.DEMENTIATEST = function()
+        if testDropdown then
+            testDropdown:SetShown(not testDropdown:IsShown())
+            return
+        end
+
+        local groups = {
+            { label = "Alerts", sounds = {
+                { label = "Ready check", kit = SOUNDKIT.READY_CHECK },
+                { label = "Raid warning", kit = SOUNDKIT.RAID_WARNING },
+            }},
+            { label = "UI", sounds = {
+                { label = "Whisper", kit = SOUNDKIT.TELL_MESSAGE },
+                { label = "Menu open", kit = SOUNDKIT.IG_MAINMENU_OPEN },
+            }},
+        }
+
+        local selected, handle
+
+        testDropdown = CreateFrame("DropdownButton", nil, UIParent, "WowStyle1DropdownTemplate")
+        testDropdown:SetPoint("CENTER")
+        testDropdown:SetWidth(220)
+        testDropdown:SetDefaultText("Pick a sound")
+
+        testDropdown:SetupMenu(function(_, root)
+            for _, group in ipairs(groups) do
+                local submenu = root:CreateButton(group.label)
+                for _, sound in ipairs(group.sounds) do
+                    local radio = submenu:CreateRadio(sound.label,
+                        function(kit) return selected == kit end,
+                        function(kit) selected = kit end,
+                        sound.kit)
+                    radio:SetOnEnter(function()
+                        if handle then StopSound(handle) end
+                        local _, h = PlaySound(sound.kit, "Master")
+                        handle = h
+                    end)
+                end
+            end
+        end)
+    end
 end)
+
+-- defined for setting callback in Options.lua
+ns.restoreGatheringTracking = restoreGatheringTracking
