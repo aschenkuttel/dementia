@@ -9,7 +9,7 @@ local DEFAULTS = {
     enableBuffFoodReminder = false,
     buffFoodSound = "mine:SIGH",
     enableMagicalAwarenessReminder = false,
-    magicalAwarenessSound = 5259954,
+    magicalAwarenessSound = "file:5259954",
     highlightQuestieTurnInIcons = false,
     highlightQuestieTurnInColor = ns.COLORS.MAP_COLORS[1].hex
 }
@@ -22,6 +22,21 @@ ns.initDB = function()
             DementiaDB[key] = value
         end
     end
+
+    local function migrateSound(key, legacyRandom)
+        local value = DementiaDB[key]
+        if type(value) ~= "number" then return end
+
+        if value == 1 then
+            DementiaDB[key] = legacyRandom -- old RANDOM_ID; nil lets the default apply
+        else
+            DementiaDB[key] = "file:" .. value
+        end
+    end
+
+    migrateSound("sleepingBagSound", "random:YAWN")
+    migrateSound("buffFoodSound", "random:SIGH")
+    migrateSound("magicalAwarenessSound", nil)
 end
 
 ns.initOptions = function()
@@ -208,40 +223,38 @@ ns.initOptions = function()
     Settings.RegisterAddOnCategory(category)
 end
 
-local function CreateSoundSelector()
-    local groups = {
-        { label = "Alerts", sounds = {
-            { label = "Ready check", kit = SOUNDKIT.READY_CHECK },
-            { label = "Raid warning", kit = SOUNDKIT.RAID_WARNING },
-        }},
-        { label = "UI", sounds = {
-            { label = "Whisper", kit = SOUNDKIT.TELL_MESSAGE },
-            { label = "Menu open", kit = SOUNDKIT.IG_MAINMENU_OPEN },
-        }},
-    }
+local function CreateSoundSelector(category, key, label, tooltip, parentInit, parentSetting)
+    local id = "Dementia" .. key:gsub("^%l", string.upper)
 
-    local selected, handle
+    local soundSetting = Settings.RegisterAddOnSetting(category, id, key, DementiaDB, "string", label, DEFAULTS[key])
+    local soundInit = Settings.CreateDropdown(category, soundSetting, function()
+        return ns.SOUNDS.GetOptions(SOUNDS.SIGH)
+    end, "The sigh that plays when you're missing Well Fed. Random picks a different one each time.")
 
-    testDropdown = CreateFrame("DropdownButton", nil, UIParent, "WowStyle1DropdownTemplate")
-    testDropdown:SetPoint("CENTER")
-    testDropdown:SetWidth(220)
-    testDropdown:SetDefaultText("Pick a sound")
-
-    testDropdown:SetupMenu(function(_, root)
-        for _, group in ipairs(groups) do
-            local submenu = root:CreateButton(group.label)
-            for _, sound in ipairs(group.sounds) do
-                local radio = submenu:CreateRadio(sound.label,
-                    function(kit) return selected == kit end,
-                    function(kit) selected = kit end,
-                    sound.kit)
-                radio:SetOnEnter(function()
-                    if handle then StopSound(handle) end
-                    local _, h = PlaySound(sound.kit, "Master")
-                    handle = h
-                end)
+    local categorySetting = Settings.RegisterProxySetting(category, id .. "Category", "string", "Sound Type",
+        ns.SOUNDS.CategoryOf(DEFAULTS[key]),
+        function() return ns.SOUNDS.CategoryOf(soundSetting:GetValue()) end,
+        function(newCategory)
+            if newCategory ~= ns.SOUNDS.CategoryOf(soundSetting:GetValue()) then
+                soundSetting:SetValue(ns.SOUNDS.DefaultChoice(newCategory))
             end
-        end
+        end)
+
+
+
+
+
+
+
+    soundSetting:SetValueChangedCallback(function(_, value)
+        local fileID = SOUNDS.Resolve(SOUNDS.SIGH, value)
+        PlaySoundFile(fileID, "Master")
     end)
+
+    if parentInit and parentSetting then
+        soundInit:SetParentInitializer(parentInit, function()
+            return parentSetting:GetValue()
+        end)
+    end
 
 end

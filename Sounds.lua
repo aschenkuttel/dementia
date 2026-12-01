@@ -145,6 +145,25 @@ SOUNDS.CATEGORIES = {
     { key = "ALERT", label = "Alerts", hasRaces = false },
 }
 
+local ID_TO_CATEGORY = {}
+for _, category in ipairs(SOUNDS.CATEGORIES) do
+    for _, sound in ipairs(SOUNDS[category.key]) do
+        ID_TO_CATEGORY[sound.id] = category.key
+    end
+end
+
+function SOUNDS.CategoryOf(choice)
+    local mode, value = strsplit(":", choice)
+
+    if mode == "file" then
+        return ID_TO_CATEGORY[tonumber(value)]
+    end
+
+    if mode == "mine" or mode == "random" then
+        return value
+    end
+end
+
 function SOUNDS.FindMine(list)
     local _, race = UnitRace("player")
     local sex = UnitSex("player")
@@ -154,27 +173,22 @@ function SOUNDS.FindMine(list)
 end
 
 function SOUNDS.Resolve(choice)
-    if type(choice) == "number" then
-        if choice == SOUNDS.RANDOM_ID_DEPRECATED then
-            return SOUNDS.ALERT[1] -- default to first alert sound
-        end
+    local mode, value = strsplit(":", choice)
 
-        return choice
+    if mode == "file" then
+        return tonumber(value)
     end
 
-    if type(choice) == "string" then
-        local mode, categoryName = strsplit(":", choice)
-        local category = SOUNDS[categoryName]
-        if type(category) ~= "table" then return nil end
+    local category = SOUNDS[value]
+    if type(category) ~= "table" then return nil end
 
-        if mode == "mine" then
-            local sound = SOUNDS.FindMine(category)
-            return sound and sound.id or nil
-        end
+    if mode == "mine" then
+        local sound = SOUNDS.FindMine(category)
+        return sound and sound.id
+    end
 
-        if mode == "random" then
-            return category[math.random(#category)].id
-        end
+    if mode == "random" then
+        return category[math.random(#category)].id
     end
 end
 
