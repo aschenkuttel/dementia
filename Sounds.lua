@@ -119,23 +119,23 @@ SOUNDS.ALERT = {
     { id = 567436, name = "Alarm 1" },
     { id = 567399, name = "Alarm 2" },
     { id = 567458, name = "Alarm 3" },
-    { id = 567459, name = "Quest failed" },
-    { id = 566894, name = "Grandfather clock" },
+    { id = 567459, name = "Quest Failed" },
+    { id = 566894, name = "Grandfather Clock" },
     { id = 566564, name = "Bell (Alliance)" },
     { id = 565853, name = "Bell (Horde)" },
     { id = 566558, name = "Bell (Night Elf)" },
     { id = 566027, name = "Bell (Tribal)" },
     { id = 566254, name = "Bell (Karazhan)" },
     { id = 568154, name = "Shay's Bell" },
-    { id = 565564, name = "Troll gong" },
-    { id = 566064, name = "Dwarf horn" },
+    { id = 565564, name = "Troll Gong" },
+    { id = 566064, name = "Dwarf Horn" },
     { id = 567094, name = "Foghorn" },
-    { id = 5259954, name = "Magic sparkle 1" },
-    { id = 5259958, name = "Magic sparkle 2" },
-    { id = 5259962, name = "Magic sparkle 3" },
+    { id = 5259954, name = "Magic Sparkle 1" },
+    { id = 5259958, name = "Magic Sparkle 2" },
+    { id = 5259962, name = "Magic Sparkle 3" },
     { id = 569553, name = "Detect Invisibility" },
     { id = 568500, name = "Sense Demons" },
-    { id = 567455, name = "Magic click" },
+    { id = 567455, name = "Magic Click" },
 }
 
 SOUNDS.CATEGORIES = {
@@ -145,14 +145,23 @@ SOUNDS.CATEGORIES = {
     { key = "ALERT", label = "Alerts", hasRaces = false },
 }
 
+local CATEGORY_BY_KEY = {}
 local ID_TO_CATEGORY = {}
+
 for _, category in ipairs(SOUNDS.CATEGORIES) do
+    CATEGORY_BY_KEY[category.key] = category
     for _, sound in ipairs(SOUNDS[category.key]) do
         ID_TO_CATEGORY[sound.id] = category.key
     end
 end
 
+function SOUNDS.CategoryByKey(key)
+    return CATEGORY_BY_KEY[key]
+end
+
 function SOUNDS.CategoryOf(choice)
+    if type(choice) ~= "string" then return nil end
+
     local mode, value = strsplit(":", choice)
 
     if mode == "file" then
@@ -160,8 +169,18 @@ function SOUNDS.CategoryOf(choice)
     end
 
     if mode == "mine" or mode == "random" then
-        return value
+        return CATEGORY_BY_KEY[value] and value or nil
     end
+end
+
+function SOUNDS.DefaultChoice(categoryKey)
+    local category = CATEGORY_BY_KEY[categoryKey]
+    if not category then return nil end
+
+    if category.hasRaces then
+        return "mine:" .. categoryKey
+    end
+    return "file:" .. SOUNDS[categoryKey][1].id
 end
 
 function SOUNDS.FindMine(list)
@@ -190,13 +209,4 @@ function SOUNDS.Resolve(choice)
     if mode == "random" then
         return category[math.random(#category)].id
     end
-end
-
-function SOUNDS.GetOptions(list)
-    local container = Settings.CreateControlTextContainer()
-    container:Add(SOUNDS.RANDOM_ID, "Random")
-    for _, sound in ipairs(list) do
-        container:Add(sound.id, sound.name)
-    end
-    return container:GetData()
 end

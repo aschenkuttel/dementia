@@ -47,7 +47,7 @@ local sleepingBagReminder = {
         , isExpiringSoon and hasMaxStacks
     end,
     play = function(isExpiringSoon)
-        local fileID = SOUNDS.Resolve(SOUNDS.YAWN, DementiaDB.sleepingBagSound)
+        local fileID = SOUNDS.Resolve(DementiaDB.sleepingBagSound)
         local msg = isExpiringSoon and "you're getting tired..." or "you're tired..."
         return PlayCue(fileID, msg, 2)
     end,
@@ -69,7 +69,7 @@ local buffFoodReminder = {
                 and not IsResting()                                 -- not in a city or inn
     end,
     play = function()
-        local fileID = SOUNDS.Resolve(SOUNDS.SIGH, DementiaDB.buffFoodSound)
+        local fileID = SOUNDS.Resolve(DementiaDB.buffFoodSound)
         return PlayCue(fileID, "you're hungry...", 3)
     end
 }
@@ -85,7 +85,7 @@ local magicalAwarenessReminder = {
                 and not IsResting()                      -- not in a city or inn
     end,
     play = function()
-        local fileID = SOUNDS.Resolve(SOUNDS.SIGH, DementiaDB.buffFoodSound)
+        local fileID = SOUNDS.Resolve(DementiaDB.magicalAwarenessSound)
         return PlayCue(fileID, "you're missing Magical Awareness...", 3)
     end
 }
@@ -234,52 +234,6 @@ settings:SetScript("OnEvent", function(_, _, addonName)
             Wrap(f)
             return f
         end
-    end
-
-    -- TEMP: dropdown test, delete later
-    SLASH_DEMENTIATEST1 = "/dtest"
-    local testDropdown
-
-    SlashCmdList.DEMENTIATEST = function()
-        if testDropdown then
-            testDropdown:SetShown(not testDropdown:IsShown())
-            return
-        end
-
-        local groups = {
-            { label = "Alerts", sounds = {
-                { label = "Ready check", kit = SOUNDKIT.READY_CHECK },
-                { label = "Raid warning", kit = SOUNDKIT.RAID_WARNING },
-            }},
-            { label = "UI", sounds = {
-                { label = "Whisper", kit = SOUNDKIT.TELL_MESSAGE },
-                { label = "Menu open", kit = SOUNDKIT.IG_MAINMENU_OPEN },
-            }},
-        }
-
-        local selected, handle
-
-        testDropdown = CreateFrame("DropdownButton", nil, UIParent, "WowStyle1DropdownTemplate")
-        testDropdown:SetPoint("CENTER")
-        testDropdown:SetWidth(220)
-        testDropdown:SetDefaultText("Pick a sound")
-
-        testDropdown:SetupMenu(function(_, root)
-            for _, group in ipairs(groups) do
-                local submenu = root:CreateButton(group.label)
-                for _, sound in ipairs(group.sounds) do
-                    local radio = submenu:CreateRadio(sound.label,
-                        function(kit) return selected == kit end,
-                        function(kit) selected = kit end,
-                        sound.kit)
-                    radio:SetOnEnter(function()
-                        if handle then StopSound(handle) end
-                        local _, h = PlaySound(sound.kit, "Master")
-                        handle = h
-                    end)
-                end
-            end
-        end)
     end
 end)
 

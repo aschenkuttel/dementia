@@ -1,4 +1,4 @@
-local _, ns = ...
+local ADDON_NAME, ns = ...
 
 local DEFAULTS = {
     enableGatheringTracking = false,
@@ -39,8 +39,96 @@ ns.initDB = function()
     migrateSound("magicalAwarenessSound", nil)
 end
 
+local previewHandle
+local lastPreviewAt = 0
+
+local function PreviewSound(choice)
+    local now = GetTime()
+    if now - lastPreviewAt < 0.1 then return end -- same frame = Defaults reset
+    lastPreviewAt = now
+
+    local fileID = ns.SOUNDS.Resolve(choice)
+    if not fileID then return end
+
+    if previewHandle then StopSound(previewHandle) end
+    local _, handle = PlaySoundFile(fileID, "Master")
+    previewHandle = handle
+end
+
+local function StopPreview()
+    if previewHandle then
+        StopSound(previewHandle)
+        previewHandle = nil
+    end
+end
+
+local function CreateSoundSelector(category, key, label, tooltip, parentInit, parentSetting)
+    local id = "Dementia" .. key:gsub("^%l", string.upper)
+
+    local soundSetting = Settings.RegisterAddOnSetting(category, id, key, DementiaDB, "string", label, DEFAULTS[key])
+
+    local categorySetting = Settings.RegisterProxySetting(category, id .. "Category", "string", "Sound Type",
+    ns.SOUNDS.CategoryOf(DEFAULTS[key]),
+    function() return ns.SOUNDS.CategoryOf(soundSetting:GetValue()) end,
+    function(newCategory)
+        if newCategory ~= ns.SOUNDS.CategoryOf(soundSetting:GetValue()) then
+            soundSetting:SetValue(ns.SOUNDS.DefaultChoice(newCategory))
+        end
+    end)
+
+    local categoryInit = Settings.CreateDropdown(category, categorySetting, function()
+        local container = Settings.CreateControlTextContainer()
+        for _, entry in ipairs(ns.SOUNDS.CATEGORIES) do
+            container:Add(entry.key, entry.label)
+        end
+        return container:GetData()
+    end, "The kind of sound this reminder plays. Voice types can match your character automatically. Changing the type also changes the sound below.")
+
+    local soundInit = Settings.CreateDropdown(category, soundSetting, function()
+        local categoryKey = categorySetting:GetValue() or ns.SOUNDS.CategoryOf(DEFAULTS[key])
+        local categoryObj = ns.SOUNDS.CategoryByKey(categoryKey)
+        local container = Settings.CreateControlTextContainer()
+
+        if categoryObj.hasRaces then
+            container:Add("mine:" .. categoryKey, "My character")
+        end
+
+        container:Add("random:" .. categoryKey, "Random")
+
+        for _, sound in ipairs(ns.SOUNDS[categoryKey]) do
+            container:Add("file:" .. sound.id, sound.name)
+        end
+        return container:GetData()
+    end, tooltip)
+
+    soundSetting:SetValueChangedCallback(function(_, value)
+        PreviewSound(value)
+    end)
+
+    if parentInit and parentSetting then
+        categoryInit:SetParentInitializer(parentInit, function()
+            return parentSetting:GetValue()
+        end)
+
+        soundInit:SetParentInitializer(parentInit, function()
+            return parentSetting:GetValue()
+        end)
+
+        parentSetting:SetValueChangedCallback(function(_, enabled)
+            if enabled then PreviewSound(soundSetting:GetValue()) end
+        end)
+    end
+end
+
 ns.initOptions = function()
     local category, layout = Settings.RegisterVerticalLayoutCategory(ADDON_NAME)
+
+    if SettingsPanel.SetCurrentCategorySettingsToDefaults then
+        hooksecurefunc(SettingsPanel, "SetCurrentCategorySettingsToDefaults", StopPreview)
+    end
+    if SettingsPanel.SetAllSettingsToDefaults then
+        hooksecurefunc(SettingsPanel, "SetAllSettingsToDefaults", StopPreview)
+    end
 
     do
         layout:AddInitializer(CreateSettingsListSectionHeaderInitializer("Gathering"))
@@ -91,20 +179,14 @@ ns.initOptions = function()
         local tooltip = "Plays a reminding sound when the character is missing the buff"
         local init = Settings.CreateCheckbox(category, setting, tooltip)
 
-        local soundSetting = Settings.RegisterAddOnSetting(category, "DementiaSleepingBagSound",
-        "sleepingBagSound", DementiaDB, "number", "Sleeping Bag Sound", DEFAULTS.sleepingBagSound)
-        local soundInit = Settings.CreateDropdown(category, soundSetting, function()
-            return SOUNDS.GetOptions(SOUNDS.YAWN)
-        end, "The yawn that plays when you're missing Well Rested. Random picks a different one each time.")
-
-        soundSetting:SetValueChangedCallback(function(_, value)
-            local fileID = ns.SOUNDS.Resolve(value)
-            PlaySoundFile(fileID, "Master")
-        end)
-
-        soundInit:SetParentInitializer(init, function()
-            return setting:GetValue()
-        end)
+        CreateSoundSelector(
+        category,
+        "sleepingBagSound",
+        "Sleeping Bag Sound",
+        "The yawn that plays when you're missing Well Rested. Random picks a different one each time.",
+        init,
+        setting
+        )
 
         local minValue = 2
         local maxValue = 30
@@ -115,7 +197,7 @@ ns.initOptions = function()
         options:SetLabelFormatter(MinimalSliderWithSteppersMixin.Label.Right)
 
         local warnSetting = Settings.RegisterAddOnSetting(category, "DementiaSleepingBagWarnBeforeExpiry",
-        "sleepingBagWarnBeforeExpiry", DementiaDB, "number", "Warn Before Expiry (min)", DEFAULTS.sleepingBagWarnBeforeExpiry)
+        "sleepingBagWarnBeforeExpiry", DementiaDB, "number", "Warn Before Expiration (min)", DEFAULTS.sleepingBagWarnBeforeExpiry)
         local warnInit = Settings.CreateSlider(category, warnSetting, options, tooltip)
 
         warnInit:SetParentInitializer(init, function()
@@ -135,20 +217,14 @@ ns.initOptions = function()
         local tooltip = "Plays a reminding sound when the character is missing the buff"
         local init = Settings.CreateCheckbox(category, setting, tooltip)
 
-        local soundSetting = Settings.RegisterAddOnSetting(category, "DementiaBuffFoodSound",
-        "buffFoodSound", DementiaDB, "number", "Buff Food Sound", SOUNDS.RANDOM_ID)
-        local soundInit = Settings.CreateDropdown(category, soundSetting, function()
-            return SOUNDS.GetOptions(SOUNDS.SIGH)
-        end, "The sigh that plays when you're missing Well Fed. Random picks a different one each time.")
-
-        soundSetting:SetValueChangedCallback(function(_, value)
-            local fileID = SOUNDS.Resolve(SOUNDS.SIGH, value)
-            PlaySoundFile(fileID, "Master")
-        end)
-
-        soundInit:SetParentInitializer(init, function()
-            return setting:GetValue()
-        end)
+        CreateSoundSelector(
+        category,
+        "buffFoodSound",
+        "Buff Food Sound",
+        "The sigh that plays when you're missing Well Fed. Random picks a different one each time.",
+        init,
+        setting
+        )
     end
 
     do
@@ -163,20 +239,14 @@ ns.initOptions = function()
         local tooltip = "Plays a reminding sound when the character is missing the buff"
         local init = Settings.CreateCheckbox(category, setting, tooltip)
 
-        local soundSetting = Settings.RegisterAddOnSetting(category, "DementiaMagicalAwarenessSound",
-        "magicalAwarenessSound", DementiaDB, "number", "Magical Awareness Sound", SOUNDS.RANDOM_ID)
-        local soundInit = Settings.CreateDropdown(category, soundSetting, function()
-            return SOUNDS.GetOptions(SOUNDS.SIGH)
-        end, "The sound that plays when you're missing Magical Awareness.")
-
-        soundSetting:SetValueChangedCallback(function(_, value)
-            local fileID = SOUNDS.Resolve(SOUNDS.SIGH, value)
-            PlaySoundFile(fileID, "Master")
-        end)
-
-        soundInit:SetParentInitializer(init, function()
-            return setting:GetValue()
-        end)
+        CreateSoundSelector(
+        category,
+        "magicalAwarenessSound",
+        "Magical Awareness Sound",
+        "The sound that plays when you're missing Magical Awareness.",
+        init,
+        setting
+        )
     end
 
     do
@@ -201,9 +271,9 @@ ns.initOptions = function()
         local init = Settings.CreateCheckbox(category, setting, tooltip)
 
         local colorSetting = Settings.RegisterAddOnSetting(category, "DementiaHighlightQuestieTurnInIconColor",
-        "highlightQuestieTurnInColor", DementiaDB, type(COLORS.MAP_COLORS[1].hex), "Icon Color", COLORS.MAP_COLORS[1].hex)
+        "highlightQuestieTurnInColor", DementiaDB, type(ns.COLORS.MAP_COLORS[1].hex), "Icon Color", ns.COLORS.MAP_COLORS[1].hex)
         local colorInit = Settings.CreateDropdown(category, colorSetting, function()
-            return COLORS.GetOptions(COLORS.MAP_COLORS)
+            return ns.COLORS.GetOptions(ns.COLORS.MAP_COLORS)
         end, "The color of the turn-in icons.")
 
         init:AddModifyPredicate(function()
@@ -221,40 +291,4 @@ ns.initOptions = function()
     end
 
     Settings.RegisterAddOnCategory(category)
-end
-
-local function CreateSoundSelector(category, key, label, tooltip, parentInit, parentSetting)
-    local id = "Dementia" .. key:gsub("^%l", string.upper)
-
-    local soundSetting = Settings.RegisterAddOnSetting(category, id, key, DementiaDB, "string", label, DEFAULTS[key])
-    local soundInit = Settings.CreateDropdown(category, soundSetting, function()
-        return ns.SOUNDS.GetOptions(SOUNDS.SIGH)
-    end, "The sigh that plays when you're missing Well Fed. Random picks a different one each time.")
-
-    local categorySetting = Settings.RegisterProxySetting(category, id .. "Category", "string", "Sound Type",
-        ns.SOUNDS.CategoryOf(DEFAULTS[key]),
-        function() return ns.SOUNDS.CategoryOf(soundSetting:GetValue()) end,
-        function(newCategory)
-            if newCategory ~= ns.SOUNDS.CategoryOf(soundSetting:GetValue()) then
-                soundSetting:SetValue(ns.SOUNDS.DefaultChoice(newCategory))
-            end
-        end)
-
-
-
-
-
-
-
-    soundSetting:SetValueChangedCallback(function(_, value)
-        local fileID = SOUNDS.Resolve(SOUNDS.SIGH, value)
-        PlaySoundFile(fileID, "Master")
-    end)
-
-    if parentInit and parentSetting then
-        soundInit:SetParentInitializer(parentInit, function()
-            return parentSetting:GetValue()
-        end)
-    end
-
 end
