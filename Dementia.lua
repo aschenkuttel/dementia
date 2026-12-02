@@ -12,6 +12,19 @@ local function isRestricted()
     return false
 end
 
+local function GetUnspentLegacyPoints()
+    local configID = C_Traits.GetConfigIDByTreeID(GAME.LEGACY_TREE_ID)
+    if not configID then return nil end
+
+    local spent = 0
+    for _, nodeID in ipairs(C_Traits.GetTreeNodes(GAME.LEGACY_TREE_ID)) do
+        local node = C_Traits.GetNodeInfo(configID, nodeID)
+        if node then spent = spent + (node.ranksPurchased or 0) end
+    end
+
+    return C_MajorFactions.GetCurrentRenownLevel(GAME.LEGACY_FACTION_ID) - spent
+end
+
 local busyUntil = 0
 
 local function PlayCue(sound, msg, length)
@@ -233,6 +246,23 @@ settings:SetScript("OnEvent", function(_, _, addonName)
             local f = getFrame(...)
             Wrap(f)
             return f
+        end
+    end
+
+    function ns.ShowLegacyToast(points)
+        ns.ShowToast(LEGACY_ICON, LEGACY_POINTS_AMOUNT:format(points), ShowLegacyUI)
+    end
+
+    SLASH_DEMENTIADEBUG1 = "/ddebug"
+    SlashCmdList.DEMENTIADEBUG = function(msg)
+        local cmd, arg = msg:match("^(%S*)%s*(.-)$")
+
+        if cmd == "legacy" then
+            print("Unspent legacy points:", GetUnspentLegacyPoints())
+        elseif cmd == "toast" then
+            ns.ShowLegacyToast(tonumber(arg) or 1) -- fake count, e.g. /ddebug toast 3
+        else
+            print("/ddebug legacy | toast [n]")
         end
     end
 end)
