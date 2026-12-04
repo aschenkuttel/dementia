@@ -10,5 +10,4 @@ Game.lua
 Sounds.lua
 Colors.lua
 Options.lua
-Toast.lua
 Dementia.lua

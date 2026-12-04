@@ -10,11 +10,12 @@ local DEFAULTS = {
     buffFoodSound = "mine:SIGH",
     enableMagicalAwarenessReminder = false,
     magicalAwarenessSound = "file:5259954",
+    enableLegacyPointReminder = false,
     highlightQuestieTurnInIcons = false,
     highlightQuestieTurnInColor = ns.COLORS.MAP_COLORS[1].hex
 }
 
-ns.initDB = function()
+ns.InitDB = function()
     DementiaDB = DementiaDB or {}
 
     for key, value in pairs(DEFAULTS) do
@@ -120,7 +121,7 @@ local function CreateSoundSelector(category, key, label, tooltip, parentInit, pa
     end
 end
 
-ns.initOptions = function()
+ns.InitOptions = function()
     local category, layout = Settings.RegisterVerticalLayoutCategory(ADDON_NAME)
 
     if SettingsPanel.SetCurrentCategorySettingsToDefaults then
@@ -142,7 +143,7 @@ ns.initOptions = function()
 
         setting:SetValueChangedCallback(function(_, value)
             if value then
-                ns.restoreGatheringTracking()
+                ns.RestoreGatheringTracking()
             end
         end)
 
@@ -247,6 +248,19 @@ ns.initOptions = function()
         init,
         setting
         )
+    end
+
+    do
+        local name = "Unspent Legacy Point Reminder"
+        local variable = "DementiaEnableLegacyPointReminder"
+        local variableKey = "enableLegacyPointReminder"
+        local variableTbl = DementiaDB
+        local defaultValue = false
+
+        local setting = Settings.RegisterAddOnSetting(category, variable, variableKey, variableTbl, type(defaultValue), name, defaultValue)
+
+        local tooltip = "Shows a tooltip reminder when you have unspent Legacy Points after logging in or gaining one."
+        Settings.CreateCheckbox(category, setting, tooltip)
     end
 
     do

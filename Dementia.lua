@@ -3,6 +3,14 @@ local SOUNDS = ns.SOUNDS
 local COLORS = ns.COLORS
 local GAME = ns.GAME
 
+local state = {
+    soundBusyUntil = 0,
+    legacyTipText = nil,
+    pendingLegacyTip = false,
+    lastBlockedAt = GetTime(), -- grace period after start as well
+    loopErrorReported = false
+}
+
 local function isRestricted()
     for _, restrictionType in pairs(Enum.AddOnRestrictionType) do
         if C_RestrictedActions.IsAddOnRestrictionActive(restrictionType) then
@@ -12,27 +20,12 @@ local function isRestricted()
     return false
 end
 
-local function GetUnspentLegacyPoints()
-    local configID = C_Traits.GetConfigIDByTreeID(GAME.LEGACY_TREE_ID)
-    if not configID then return nil end
-
-    local spent = 0
-    for _, nodeID in ipairs(C_Traits.GetTreeNodes(GAME.LEGACY_TREE_ID)) do
-        local node = C_Traits.GetNodeInfo(configID, nodeID)
-        if node then spent = spent + (node.ranksPurchased or 0) end
-    end
-
-    return C_MajorFactions.GetCurrentRenownLevel(GAME.LEGACY_FACTION_ID) - spent
-end
-
-local busyUntil = 0
-
 local function PlayCue(sound, msg, length)
     local now = GetTime()
-    if now < busyUntil then
+    if now < state.soundBusyUntil then
         return false -- next tick retries, since the timestamp wasn't updated
     end
-    busyUntil = now + length + 3
+    state.soundBusyUntil = now + length + 3
 
     RaidNotice_AddMessage(RaidWarningFrame, msg, ChatTypeInfo.RAID_WARNING, 5)
 
@@ -44,19 +37,25 @@ local sleepingBagReminder = {
     pendingTicks = 0,
     lastAt = 0,
     isNeeded = function()
+        -- we currently don't remind in instances
+        if IsInInstance() then
+            return false
+        end
+
         local wellRestedAura = C_UnitAuras.GetPlayerAuraBySpellID(GAME.SPELL_IDS.WELL_RESTED)
         local hasMaxStacks = wellRestedAura and wellRestedAura.applications >= GAME.WELL_RESTED_MAX_STACKS
         local isExpiringSoon = wellRestedAura
-                and wellRestedAura.expirationTime > 0
-                and (wellRestedAura.expirationTime - GetTime()) < (DementiaDB.sleepingBagWarnBeforeExpiry * 60)
+        and wellRestedAura.expirationTime > 0
+        and (wellRestedAura.expirationTime - GetTime()) < (DementiaDB.sleepingBagWarnBeforeExpiry * 60)
         local sleepingAura = C_UnitAuras.GetPlayerAuraBySpellID(GAME.SPELL_IDS.RESTING)
 
         local needsBuff = not hasMaxStacks or isExpiringSoon -- missing, under 3 stacks, or running out
 
         return DementiaDB.enableSleepingBagReminder -- setting on
-                and needsBuff
-                and not sleepingAura                    -- not laying in the sleeping bag
-                and not IsResting()                     -- not in a city or inn
+        and not IsInInstance()
+        and needsBuff
+        and not sleepingAura -- not laying in the sleeping bag
+        and not IsResting() -- not in a city or inn
         , isExpiringSoon and hasMaxStacks
     end,
     play = function(isExpiringSoon)
@@ -76,10 +75,10 @@ local buffFoodReminder = {
         local wellFedAura = C_UnitAuras.GetAuraDataBySpellName("player", WELL_FED_NAME, "HELPFUL")
         local eatingAura = C_UnitAuras.GetAuraDataBySpellName("player", EATING_NAME, "HELPFUL")
 
-        return DementiaDB.enableBuffFoodReminder                    -- setting on
-                and not wellFedAura                                 -- buff missing
-                and not eatingAura                                  -- bro is eating
-                and not IsResting()                                 -- not in a city or inn
+        return DementiaDB.enableBuffFoodReminder -- setting on
+        and not wellFedAura -- buff missing
+        and not eatingAura -- bro is eating
+        and not IsResting() -- not in a city or inn
     end,
     play = function()
         local fileID = SOUNDS.Resolve(DementiaDB.buffFoodSound)
@@ -90,12 +89,13 @@ local buffFoodReminder = {
 local magicalAwarenessReminder = {
     pendingTicks = 0,
     lastAt = 0,
+
     isNeeded = function()
         local magicalAwarenessAura = C_UnitAuras.GetPlayerAuraBySpellID(GAME.SPELL_IDS.MAGICAL_AWARENESS)
 
         return DementiaDB.enableMagicalAwarenessReminder -- setting on
-                and not magicalAwarenessAura             -- buff missing
-                and not IsResting()                      -- not in a city or inn
+        and not magicalAwarenessAura -- buff missing
+        and not IsResting() -- not in a city or inn
     end,
     play = function()
         local fileID = SOUNDS.Resolve(DementiaDB.magicalAwarenessSound)
@@ -111,11 +111,44 @@ local function restoreGatheringTracking()
     for i = 1, numTrackingTypes do
         local info = C_Minimap.GetTrackingInfo(i)
 
-        if (info.spellID == GAME.SPELL_IDS.FIND_MINING or info.spellID == GAME.SPELL_IDS.FIND_HERBS) and not info.active then
+        if (info.spellID == GAME.SPELL_IDS.FIND_MINERALS or info.spellID == GAME.SPELL_IDS.FIND_HERBS) and not info.active then
             C_Minimap.SetTracking(i, true)
         end
     end
 end
+
+local function GetUnspentLegacyPoints()
+    local configID = C_Traits.GetConfigIDByTreeID(GAME.LEGACY_TREE_ID)
+    if not configID then return nil end
+
+    local spent = 0
+    for _, nodeID in ipairs(C_Traits.GetTreeNodes(GAME.LEGACY_TREE_ID)) do
+        local node = C_Traits.GetNodeInfo(configID, nodeID)
+        if node then spent = spent + (node.ranksPurchased or 0) end
+    end
+
+    return C_MajorFactions.GetCurrentRenownLevel(GAME.LEGACY_FACTION_ID) - spent
+end
+
+local function hideLegacyNotification()
+    if state.legacyTipText then
+        HelpTip:Hide(UIParent, state.legacyTipText)
+        state.legacyTipText = nil
+    end
+end
+
+local function displayLegacyNotificationIfUnspent()
+    hideLegacyNotification()
+
+    local unspent = GetUnspentLegacyPoints()
+    if not unspent or unspent <= 0 then return end
+
+    local message = "You have " .. unspent .. " unspent Legacy point" .. (unspent > 1 and "s" or "") .. "."
+    state.legacyTipText = message
+    HelpTip:Show(UIParent, { text = message, buttonStyle = HelpTip.ButtonStyle.Close, targetPoint = HelpTip.Point.TopEdgeCenter }, LegacyMicroButton)
+end
+
+
 
 local function MapScale(frame)
     local d = frame.data
@@ -130,7 +163,6 @@ local function MapColor(frame)
     local d = frame.data
     if not d then return end
 
-    local d = frame.data
     if d.Type ~= "complete" then return end
     return CreateColorFromHexString(DementiaDB.highlightQuestieTurnInColor)
 end
@@ -161,19 +193,17 @@ local function Wrap(frame)
     end
 end
 
--- settings
+local main = CreateFrame("Frame")
 
-local settings = CreateFrame("Frame")
+main:RegisterEvent("ADDON_LOADED")
 
-settings:RegisterEvent("ADDON_LOADED")
-
-settings:SetScript("OnEvent", function(_, _, addonName)
+main:SetScript("OnEvent", function(_, _, addonName)
     if addonName ~= ADDON_NAME then
         return
     end
 
-    ns.initDB()
-    ns.initOptions()
+    ns.InitDB()
+    ns.InitOptions()
 
     -- features
     do
@@ -183,34 +213,62 @@ settings:SetScript("OnEvent", function(_, _, addonName)
         frame:RegisterEvent("PLAYER_UNGHOST")
         frame:RegisterEvent("PLAYER_LOGIN")
 
-        frame:SetScript("OnEvent", function()
-            if not DementiaDB.enableGatheringTracking then
+        frame:SetScript("OnEvent", function(_, event)
+            if DementiaDB.enableGatheringTracking then
+                restoreGatheringTracking()
+            end
+
+
+            if event == "PLAYER_LOGIN" and DementiaDB.enableLegacyPointReminder then
+                C_Timer.After(5, displayLegacyNotificationIfUnspent)
+            end
+        end)
+    end
+
+    do
+        local frame = CreateFrame("Frame")
+
+        frame:RegisterEvent("MAJOR_FACTION_RENOWN_LEVEL_CHANGED")
+        frame:RegisterEvent("PLAYER_REGEN_ENABLED")
+
+        frame:SetScript("OnEvent", function(_, event, factionID)
+            if not DementiaDB.enableLegacyPointReminder or factionID ~= GAME.LEGACY_FACTION_ID then
                 return
             end
 
-            restoreGatheringTracking()
+            if event == "MAJOR_FACTION_RENOWN_LEVEL_CHANGED" then
+                if InCombatLockdown() then
+                    state.pendingLegacyTip = true
+                    return
+                end
+
+                displayLegacyNotificationIfUnspent()
+            elseif event == "PLAYER_REGEN_ENABLED" and state.pendingLegacyTip then
+                state.pendingLegacyTip = false
+                displayLegacyNotificationIfUnspent()
+            end
         end)
     end
 
     local BASE_LOOP_INTERVAL = 2
     local DEBOUNCE_TICKS = 2
-    local GRACE_PERIOD = 20
-    local lastBlockedAt = GetTime() -- grace period after start as well
+    local GRACE_PERIOD = 15
 
-    C_Timer.NewTicker(BASE_LOOP_INTERVAL, function()
-        if isRestricted() or InCombatLockdown() or UnitIsDeadOrGhost("player") then
-            lastBlockedAt = GetTime()
+    local function baseLoop()
+        if C_Secrets.ShouldAurasBeSecret() or InCombatLockdown() or UnitIsDeadOrGhost("player") then
+            state.lastBlockedAt = GetTime()
             for _, reminder in ipairs(REMINDERS) do
                 reminder.pendingTicks = 0
             end
             return
         end
 
-        if UnitOnTaxi("player") or UnitIsAFK("player") then
+        local afk = UnitIsAFK("player")
+        if UnitOnTaxi("player") or issecretvalue(afk) or afk then
             return
         end
 
-        if (GetTime() - lastBlockedAt) < GRACE_PERIOD then
+        if (GetTime() - state.lastBlockedAt) < GRACE_PERIOD then
             return
         end
 
@@ -236,6 +294,15 @@ settings:SetScript("OnEvent", function(_, _, addonName)
                 end
             end
         end
+    end
+
+    C_Timer.NewTicker(BASE_LOOP_INTERVAL, function()
+        local ok, err = pcall(baseLoop)
+
+        if not ok and not state.loopErrorReported then
+            state.loopErrorReported = true
+            print("Dementia: An error occurred in the reminder loop. Please report this to the addon author. Error: " .. err)
+        end
     end)
 
     if QuestieLoader then
@@ -248,24 +315,12 @@ settings:SetScript("OnEvent", function(_, _, addonName)
             return f
         end
     end
-
-    function ns.ShowLegacyToast(points)
-        ns.ShowToast(LEGACY_ICON, LEGACY_POINTS_AMOUNT:format(points), ShowLegacyUI)
-    end
-
-    SLASH_DEMENTIADEBUG1 = "/ddebug"
-    SlashCmdList.DEMENTIADEBUG = function(msg)
-        local cmd, arg = msg:match("^(%S*)%s*(.-)$")
-
-        if cmd == "legacy" then
-            print("Unspent legacy points:", GetUnspentLegacyPoints())
-        elseif cmd == "toast" then
-            ns.ShowLegacyToast(tonumber(arg) or 1) -- fake count, e.g. /ddebug toast 3
-        else
-            print("/ddebug legacy | toast [n]")
-        end
-    end
 end)
 
--- defined for setting callback in Options.lua
-ns.restoreGatheringTracking = restoreGatheringTracking
+-- defined for setting callbacks in Options.lua
+ns.RestoreGatheringTracking = restoreGatheringTracking
+
+ns.ResetLegacyReminder = function()
+    hideLegacyNotification()
+    state.pendingLegacyTip = false
+end
