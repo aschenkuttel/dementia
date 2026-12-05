@@ -103,6 +103,7 @@ local magicalAwarenessReminder = {
     end
 }
 
+
 local REMINDERS = { sleepingBagReminder, buffFoodReminder, magicalAwarenessReminder }
 
 local function restoreGatheringTracking()
@@ -118,16 +119,11 @@ local function restoreGatheringTracking()
 end
 
 local function GetUnspentLegacyPoints()
-    local configID = C_Traits.GetConfigIDByTreeID(GAME.LEGACY_TREE_ID)
+    local treeID = GAME.LEGACY_TREE_ID
+    local configID = C_Traits.GetConfigIDByTreeID(treeID)
     if not configID then return nil end
-
-    local spent = 0
-    for _, nodeID in ipairs(C_Traits.GetTreeNodes(GAME.LEGACY_TREE_ID)) do
-        local node = C_Traits.GetNodeInfo(configID, nodeID)
-        if node then spent = spent + (node.ranksPurchased or 0) end
-    end
-
-    return C_MajorFactions.GetCurrentRenownLevel(GAME.LEGACY_FACTION_ID) - spent
+    local info = C_Traits.GetTreeCurrencyInfo(configID, treeID, true)
+    return info and info[1] and info[1].quantity
 end
 
 local function hideLegacyNotification()
@@ -148,7 +144,19 @@ local function displayLegacyNotificationIfUnspent()
     HelpTip:Show(UIParent, { text = message, buttonStyle = HelpTip.ButtonStyle.Close, targetPoint = HelpTip.Point.TopEdgeCenter }, LegacyMicroButton)
 end
 
+local function HookLegacyFrame()
+    if not LegacySystemFrame then return false end
+    LegacySystemFrame:HookScript("OnShow", function() hideLegacyNotification() end)
+    return true
+end
 
+if not HookLegacyFrame() then
+    local f = CreateFrame("Frame")
+    f:RegisterEvent("ADDON_LOADED")
+    f:SetScript("OnEvent", function(self)
+        if HookLegacyFrame() then self:UnregisterAllEvents() end
+    end)
+end
 
 local function MapScale(frame)
     local d = frame.data
@@ -218,9 +226,8 @@ main:SetScript("OnEvent", function(_, _, addonName)
                 restoreGatheringTracking()
             end
 
-
             if event == "PLAYER_LOGIN" and DementiaDB.enableLegacyPointReminder then
-                C_Timer.After(5, displayLegacyNotificationIfUnspent)
+                displayLegacyNotificationIfUnspent()
             end
         end)
     end
