@@ -5,7 +5,7 @@ local GAME = ns.GAME
 
 local state = {
     soundBusyUntil = 0,
-    legacyTipText = nil,
+    legacyTip = nil,
     pendingLegacyTip = false,
     lastBlockedAt = GetTime(), -- grace period after start as well
     loopErrorReported = false
@@ -127,9 +127,8 @@ local function GetUnspentLegacyPoints()
 end
 
 local function hideLegacyNotification()
-    if state.legacyTipText then
-        HelpTip:Hide(UIParent, state.legacyTipText)
-        state.legacyTipText = nil
+    if state.legacyTip then
+        state.legacyTip:Hide()
     end
 end
 
@@ -140,8 +139,15 @@ local function displayLegacyNotificationIfUnspent()
     if not unspent or unspent <= 0 then return end
 
     local message = "You have " .. unspent .. " unspent Legacy point" .. (unspent > 1 and "s" or "") .. "."
-    state.legacyTipText = message
-    HelpTip:Show(UIParent, { text = message, buttonStyle = HelpTip.ButtonStyle.Close, targetPoint = HelpTip.Point.TopEdgeCenter }, LegacyMicroButton)
+
+    -- own frame from Blizzard's template; HelpTip:Show() would taint HelpTip's shared pool
+    if not state.legacyTip then
+        state.legacyTip = CreateFrame("Frame", nil, UIParent, "HelpTipTemplate")
+        state.legacyTip.Close = state.legacyTip.Hide -- Close() would release the frame into that pool
+    end
+
+    state.legacyTip:Init(UIParent, { text = message, buttonStyle = HelpTip.ButtonStyle.Close, targetPoint = HelpTip.Point.TopEdgeCenter }, LegacyMicroButton)
+    state.legacyTip:Show()
 end
 
 local function HookLegacyFrame()
